@@ -145,7 +145,7 @@ namespace IdleCityTycoon.Views
             ConfigureVertical(root, new RectOffset(28, 28, 60, 40), 20, false);
 
             var header = CreatePanel(root.transform, "Header", new Color(0.16f, 0.19f, 0.25f));
-            AddLayoutElement(header, minHeight: 270);
+            AddLayoutElement(header, minHeight: 270, flexibleHeight: 0);
             ConfigureVertical(header, new RectOffset(24, 24, 20, 20), 12, false);
             _cityTitleText = CreateText(header.transform, "Thành phố 1", 38, FontStyle.Bold, Color.white);
             _cashText = CreateText(header.transform, "Vàng: 0", 46, FontStyle.Bold, new Color(1f, 0.85f, 0.25f));
@@ -154,19 +154,19 @@ namespace IdleCityTycoon.Views
             var topBtnRow = new GameObject("TopButtons", typeof(RectTransform));
             topBtnRow.transform.SetParent(header.transform, false);
             ConfigureHorizontal(topBtnRow, new RectOffset(0, 0, 0, 0), 14, true, true);
-            AddLayoutElement(topBtnRow, minHeight: 72);
+            AddLayoutElement(topBtnRow, minHeight: 72, flexibleHeight: 0);
             _loginBtnText = CreateButton(topBtnRow.transform, "Đăng nhập Google", new Color(0.25f, 0.45f, 0.85f), 26, OnLoginButtonClicked).GetComponentInChildren<Text>();
             CreateButton(topBtnRow.transform, "Test QC (+Vàng)", new Color(0.65f, 0.35f, 0.75f), 26, () => _game.WatchRewardedAdForCash("Test Rewarded"));
 
             _rewardBannerObj = CreatePanel(root.transform, "RewardBanner", new Color(0.85f, 0.55f, 0.1f));
-            AddLayoutElement(_rewardBannerObj, minHeight: 90);
+            AddLayoutElement(_rewardBannerObj, minHeight: 90, flexibleHeight: 0);
             _rewardBannerObj.AddComponent<Button>().onClick.AddListener(() => { _rewardBannerObj.SetActive(false); _game.WatchRewardedAdForCash("Đề xuất 5 phút"); });
             _rewardBannerText = CreateText(_rewardBannerObj.transform, "", 28, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
             StretchFull(_rewardBannerText.GetComponent<RectTransform>());
             _rewardBannerObj.SetActive(false);
 
             var tabBar = CreatePanel(root.transform, "TabBar", Color.clear);
-            AddLayoutElement(tabBar, minHeight: 95);
+            AddLayoutElement(tabBar, minHeight: 95, flexibleHeight: 0);
             ConfigureHorizontal(tabBar, new RectOffset(0, 0, 0, 0), 10, true, true);
             _tabContainer = tabBar.transform;
 
@@ -207,7 +207,7 @@ namespace IdleCityTycoon.Views
         private void CreateCard(string title, string subtitle, string btnLabel, Color btnColor, Action onClick)
         {
             var card = CreatePanel(_contentContainer, "Card", new Color(0.20f, 0.23f, 0.30f));
-            AddLayoutElement(card, minHeight: 160);
+            AddLayoutElement(card, minHeight: 160, flexibleHeight: 0);
             ConfigureHorizontal(card, new RectOffset(22, 22, 18, 18), 16, false, true).childAlignment = TextAnchor.MiddleLeft;
             var infoCol = new GameObject("Info", typeof(RectTransform));
             infoCol.transform.SetParent(card.transform, false);
