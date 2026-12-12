@@ -12,6 +12,7 @@ namespace IdleCityTycoon.Views
         private readonly GameStateManager _game;
         private readonly IAuthCloudService _authCloud;
         private readonly Font _font;
+        private CityStageView _stageView;
         private Text _cityTitleText, _cashText, _incomeText, _loginBtnText, _toastText;
         private Transform _tabContainer, _contentContainer;
         private GameObject _rewardBannerObj, _popupOverlay;
@@ -31,6 +32,7 @@ namespace IdleCityTycoon.Views
 
         public void Tick(float deltaTime)
         {
+            _stageView?.Tick(deltaTime);
             if (_toastTimer > 0)
             {
                 _toastTimer -= deltaTime;
@@ -42,9 +44,9 @@ namespace IdleCityTycoon.Views
         {
             EventBus.OnCashChanged += UpdateHeaderCash;
             EventBus.OnIncomeChanged += UpdateHeaderIncome;
-            EventBus.OnUpgradePurchased += (_, __, ___) => RefreshContent();
-            EventBus.OnModuleUnlocked += _ => { RefreshTabs(); RefreshContent(); };
-            EventBus.OnModuleCompleted += _ => { RefreshTabs(); RefreshContent(); };
+            EventBus.OnUpgradePurchased += (_, __, ___) => RefreshContentAndStage();
+            EventBus.OnModuleUnlocked += _ => { RefreshTabs(); RefreshContentAndStage(); };
+            EventBus.OnModuleCompleted += _ => { RefreshTabs(); RefreshContentAndStage(); };
             EventBus.OnStateReloaded += RefreshAll;
             EventBus.OnNotification += ShowToast;
             EventBus.OnRewardedOfferAvailable += ShowRewardBanner;
@@ -59,7 +61,14 @@ namespace IdleCityTycoon.Views
             if (string.IsNullOrEmpty(_selectedTabId) && city.modules.Count > 0) _selectedTabId = city.modules[0].moduleId;
             UpdateHeaderCash(_game.SaveData.totalCash);
             UpdateHeaderIncome(_game.GetTotalIncomePerSec());
-            RefreshTabs(); RefreshContent();
+            RefreshTabs();
+            RefreshContentAndStage();
+        }
+
+        private void RefreshContentAndStage()
+        {
+            _stageView?.RenderTab(_selectedTabId);
+            RefreshContent();
         }
 
         private void UpdateHeaderCash(double cash) { if (_cashText != null) _cashText.text = $"Vàng: {BigNumberFormatter.Format(cash)}"; }
@@ -74,10 +83,10 @@ namespace IdleCityTycoon.Views
                 string tag = state.isCompleted ? " [Xong]" : (state.isUnlocked ? "" : " [Khóa]");
                 Color bg = _selectedTabId == mod.moduleId ? new Color(0.18f, 0.55f, 0.85f) : new Color(0.22f, 0.25f, 0.30f);
                 string id = mod.moduleId;
-                CreateButton(_tabContainer, mod.moduleName + tag, bg, 24, () => { _selectedTabId = id; RefreshTabs(); RefreshContent(); });
+                CreateButton(_tabContainer, mod.moduleName + tag, bg, 22, () => { _selectedTabId = id; RefreshTabs(); RefreshContentAndStage(); });
             }
             Color carBg = _selectedTabId == "SHOWROOM" ? new Color(0.85f, 0.45f, 0.15f) : new Color(0.32f, 0.25f, 0.22f);
-            CreateButton(_tabContainer, "Showroom Xe", carBg, 24, () => { _selectedTabId = "SHOWROOM"; RefreshTabs(); RefreshContent(); });
+            CreateButton(_tabContainer, "Showroom Xe", carBg, 22, () => { _selectedTabId = "SHOWROOM"; RefreshTabs(); RefreshContentAndStage(); });
         }
 
         private void RefreshContent()
@@ -87,7 +96,7 @@ namespace IdleCityTycoon.Views
             if (_selectedTabId == "SHOWROOM")
             {
                 bool ready = _game.AreAllModulesCompleted();
-                string status = ready ? "Tất cả công trình đã hoàn thiện! Bạn có thể mua xe qua thành phố mới." : "Hãy nâng cấp tối đa Coffee, Sushi và Nhà ở trước khi mua xe.";
+                string status = ready ? "Tất cả công trình đã hoàn thiện! Mua xe để chạy sang thành phố mới." : "Nâng cấp tối đa Coffee, Sushi và Nhà ở trước khi mua xe.";
                 CreateCard($"Xe chuyển màn: {city.transitionCar.carName}", status, $"Mua xe ({BigNumberFormatter.Format(city.transitionCar.unlockCost)})", ready ? new Color(0.9f, 0.5f, 0.1f) : new Color(0.4f, 0.4f, 0.4f), () => _game.TryBuyTransitionCar());
                 return;
             }
@@ -99,7 +108,7 @@ namespace IdleCityTycoon.Views
 
             if (!state.isUnlocked)
             {
-                CreateCard($"Mở khóa {mod.moduleName}", $"Loại: {mod.moduleType}\nCần {BigNumberFormatter.Format(mod.unlockCost)} vàng để xây dựng.", $"Mở ({BigNumberFormatter.Format(mod.unlockCost)})", new Color(0.2f, 0.65f, 0.35f), () => _game.TryUnlockModule(mod.moduleId));
+                CreateCard($"Mở khóa {mod.moduleName}", $"Loại: {mod.moduleType} | Cần {BigNumberFormatter.Format(mod.unlockCost)} vàng.", $"Mở ({BigNumberFormatter.Format(mod.unlockCost)})", new Color(0.2f, 0.65f, 0.35f), () => _game.TryUnlockModule(mod.moduleId));
                 return;
             }
 
@@ -140,46 +149,50 @@ namespace IdleCityTycoon.Views
 
         private void BuildLayout(Transform parent)
         {
-            var root = CreatePanel(parent, "PrototypeRoot", new Color(0.11f, 0.13f, 0.17f));
+            var root = CreatePanel(parent, "PrototypeRoot", new Color(0.10f, 0.12f, 0.16f));
             StretchFull(root.GetComponent<RectTransform>());
-            ConfigureVertical(root, new RectOffset(28, 28, 60, 40), 20, false);
+            ConfigureVertical(root, new RectOffset(24, 24, 46, 28), 16, false);
 
             var header = CreatePanel(root.transform, "Header", new Color(0.16f, 0.19f, 0.25f));
-            AddLayoutElement(header, minHeight: 270, flexibleHeight: 0);
-            ConfigureVertical(header, new RectOffset(24, 24, 20, 20), 12, false);
-            _cityTitleText = CreateText(header.transform, "Thành phố 1", 38, FontStyle.Bold, Color.white);
-            _cashText = CreateText(header.transform, "Vàng: 0", 46, FontStyle.Bold, new Color(1f, 0.85f, 0.25f));
-            _incomeText = CreateText(header.transform, "Thu nhập: +0/s", 28, FontStyle.Normal, new Color(0.6f, 0.95f, 0.65f));
+            AddLayoutElement(header, minHeight: 225, flexibleHeight: 0);
+            ConfigureVertical(header, new RectOffset(20, 20, 14, 14), 8, false);
+            _cityTitleText = CreateText(header.transform, "Thành phố 1", 32, FontStyle.Bold, Color.white);
+            _cashText = CreateText(header.transform, "Vàng: 0", 40, FontStyle.Bold, new Color(1f, 0.85f, 0.25f));
+            _incomeText = CreateText(header.transform, "Thu nhập: +0/s", 24, FontStyle.Normal, new Color(0.6f, 0.95f, 0.65f));
 
             var topBtnRow = new GameObject("TopButtons", typeof(RectTransform));
             topBtnRow.transform.SetParent(header.transform, false);
-            ConfigureHorizontal(topBtnRow, new RectOffset(0, 0, 0, 0), 14, true, true);
-            AddLayoutElement(topBtnRow, minHeight: 72, flexibleHeight: 0);
-            _loginBtnText = CreateButton(topBtnRow.transform, "Đăng nhập Google", new Color(0.25f, 0.45f, 0.85f), 26, OnLoginButtonClicked).GetComponentInChildren<Text>();
-            CreateButton(topBtnRow.transform, "Test QC (+Vàng)", new Color(0.65f, 0.35f, 0.75f), 26, () => _game.WatchRewardedAdForCash("Test Rewarded"));
+            ConfigureHorizontal(topBtnRow, new RectOffset(0, 0, 0, 0), 12, true, true);
+            AddLayoutElement(topBtnRow, minHeight: 58, flexibleHeight: 0);
+            _loginBtnText = CreateButton(topBtnRow.transform, "Đăng nhập Google", new Color(0.25f, 0.45f, 0.85f), 22, OnLoginButtonClicked).GetComponentInChildren<Text>();
+            CreateButton(topBtnRow.transform, "Test QC (+Vàng)", new Color(0.65f, 0.35f, 0.75f), 22, () => _game.WatchRewardedAdForCash("Test Rewarded"));
 
-            _rewardBannerObj = CreatePanel(root.transform, "RewardBanner", new Color(0.85f, 0.55f, 0.1f));
-            AddLayoutElement(_rewardBannerObj, minHeight: 90, flexibleHeight: 0);
-            _rewardBannerObj.AddComponent<Button>().onClick.AddListener(() => { _rewardBannerObj.SetActive(false); _game.WatchRewardedAdForCash("Đề xuất 5 phút"); });
-            _rewardBannerText = CreateText(_rewardBannerObj.transform, "", 28, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
-            StretchFull(_rewardBannerText.GetComponent<RectTransform>());
-            _rewardBannerObj.SetActive(false);
+            _stageView = new CityStageView(_game, root.transform, _font);
 
             var tabBar = CreatePanel(root.transform, "TabBar", Color.clear);
-            AddLayoutElement(tabBar, minHeight: 95, flexibleHeight: 0);
+            AddLayoutElement(tabBar, minHeight: 84, flexibleHeight: 0);
             ConfigureHorizontal(tabBar, new RectOffset(0, 0, 0, 0), 10, true, true);
             _tabContainer = tabBar.transform;
 
             var contentPanel = CreatePanel(root.transform, "ContentPanel", new Color(0.14f, 0.16f, 0.21f));
             AddLayoutElement(contentPanel, flexibleHeight: 1);
-            ConfigureVertical(contentPanel, new RectOffset(20, 20, 20, 20), 18, false);
+            ConfigureVertical(contentPanel, new RectOffset(18, 18, 18, 18), 16, false);
             _contentContainer = contentPanel.transform;
+
+            _rewardBannerObj = CreatePanel(parent, "RewardBanner", new Color(0.88f, 0.52f, 0.08f));
+            var rRt = _rewardBannerObj.GetComponent<RectTransform>();
+            rRt.anchorMin = new Vector2(0.06f, 0.78f); rRt.anchorMax = new Vector2(0.94f, 0.83f);
+            rRt.offsetMin = Vector2.zero; rRt.offsetMax = Vector2.zero;
+            _rewardBannerObj.AddComponent<Button>().onClick.AddListener(() => { _rewardBannerObj.SetActive(false); _game.WatchRewardedAdForCash("Đề xuất 5 phút"); });
+            _rewardBannerText = CreateText(_rewardBannerObj.transform, "", 24, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            StretchFull(_rewardBannerText.GetComponent<RectTransform>());
+            _rewardBannerObj.SetActive(false);
 
             var toastPanel = CreatePanel(parent, "ToastPanel", new Color(0f, 0f, 0f, 0.88f));
             var toastRt = toastPanel.GetComponent<RectTransform>();
-            toastRt.anchorMin = new Vector2(0.05f, 0.03f); toastRt.anchorMax = new Vector2(0.95f, 0.10f);
+            toastRt.anchorMin = new Vector2(0.05f, 0.03f); toastRt.anchorMax = new Vector2(0.95f, 0.09f);
             toastRt.offsetMin = Vector2.zero; toastRt.offsetMax = Vector2.zero;
-            _toastText = CreateText(toastPanel.transform, "", 26, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            _toastText = CreateText(toastPanel.transform, "", 25, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
             StretchFull(_toastText.GetComponent<RectTransform>());
             toastPanel.SetActive(false);
 
@@ -190,16 +203,16 @@ namespace IdleCityTycoon.Views
             rt.anchorMin = new Vector2(0.08f, 0.30f); rt.anchorMax = new Vector2(0.92f, 0.70f);
             rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
             ConfigureVertical(box, new RectOffset(32, 32, 32, 32), 24, false);
-            _popupTitle = CreateText(box.transform, "Thông báo", 38, FontStyle.Bold, new Color(1f, 0.85f, 0.3f), TextAnchor.MiddleCenter);
-            _popupBody = CreateText(box.transform, "", 30, FontStyle.Normal, Color.white, TextAnchor.MiddleCenter);
+            _popupTitle = CreateText(box.transform, "Thông báo", 36, FontStyle.Bold, new Color(1f, 0.85f, 0.3f), TextAnchor.MiddleCenter);
+            _popupBody = CreateText(box.transform, "", 28, FontStyle.Normal, Color.white, TextAnchor.MiddleCenter);
             AddLayoutElement(_popupBody.gameObject, flexibleHeight: 1);
             var btnRow = new GameObject("PopupButtons", typeof(RectTransform));
             btnRow.transform.SetParent(box.transform, false);
             ConfigureHorizontal(btnRow, new RectOffset(0, 0, 0, 0), 18, true, true);
-            AddLayoutElement(btnRow, minHeight: 90);
-            _popupSecondaryBtn = CreateButton(btnRow.transform, "Đóng", new Color(0.4f, 0.42f, 0.48f), 28, null);
+            AddLayoutElement(btnRow, minHeight: 85, flexibleHeight: 0);
+            _popupSecondaryBtn = CreateButton(btnRow.transform, "Đóng", new Color(0.4f, 0.42f, 0.48f), 26, null);
             _popupSecondaryBtnText = _popupSecondaryBtn.GetComponentInChildren<Text>();
-            _popupPrimaryBtn = CreateButton(btnRow.transform, "Đồng ý", new Color(0.18f, 0.65f, 0.35f), 28, null);
+            _popupPrimaryBtn = CreateButton(btnRow.transform, "Đồng ý", new Color(0.18f, 0.65f, 0.35f), 26, null);
             _popupPrimaryBtnText = _popupPrimaryBtn.GetComponentInChildren<Text>();
             _popupOverlay.SetActive(false);
         }
@@ -207,15 +220,15 @@ namespace IdleCityTycoon.Views
         private void CreateCard(string title, string subtitle, string btnLabel, Color btnColor, Action onClick)
         {
             var card = CreatePanel(_contentContainer, "Card", new Color(0.20f, 0.23f, 0.30f));
-            AddLayoutElement(card, minHeight: 160, flexibleHeight: 0);
-            ConfigureHorizontal(card, new RectOffset(22, 22, 18, 18), 16, false, true).childAlignment = TextAnchor.MiddleLeft;
+            AddLayoutElement(card, minHeight: 150, flexibleHeight: 0);
+            ConfigureHorizontal(card, new RectOffset(20, 20, 16, 16), 14, false, true).childAlignment = TextAnchor.MiddleLeft;
             var infoCol = new GameObject("Info", typeof(RectTransform));
             infoCol.transform.SetParent(card.transform, false);
             AddLayoutElement(infoCol, flexibleWidth: 1);
-            ConfigureVertical(infoCol, new RectOffset(0, 0, 0, 0), 8, false);
-            CreateText(infoCol.transform, title, 34, FontStyle.Bold, Color.white);
-            CreateText(infoCol.transform, subtitle, 25, FontStyle.Normal, new Color(0.82f, 0.85f, 0.90f));
-            AddLayoutElement(CreateButton(card.transform, btnLabel, btnColor, 26, onClick).gameObject, minWidth: 270, minHeight: 95);
+            ConfigureVertical(infoCol, new RectOffset(0, 0, 0, 0), 6, false);
+            CreateText(infoCol.transform, title, 32, FontStyle.Bold, Color.white);
+            CreateText(infoCol.transform, subtitle, 24, FontStyle.Normal, new Color(0.82f, 0.85f, 0.90f));
+            AddLayoutElement(CreateButton(card.transform, btnLabel, btnColor, 24, onClick).gameObject, minWidth: 250, minHeight: 88);
         }
 
         private GameObject CreatePanel(Transform parent, string name, Color color)
