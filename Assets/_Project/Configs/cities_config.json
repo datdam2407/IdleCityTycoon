@@ -1,0 +1,143 @@
+{
+  "adsConfig": {
+    "interstitialGracePeriodSeconds": 180,
+    "interstitialCooldownSeconds": 90,
+    "rewardedOfferIntervalSeconds": 300,
+    "rewardedTimeMultiplierT": 240,
+    "rewardedCapRatioK": 0.4
+  },
+  "cities": [
+    {
+      "cityId": 1,
+      "cityName": "Sunrise Town",
+      "theme": "Starter",
+      "startingCash": 100,
+      "nextCityId": 2,
+      "transitionCar": {
+        "carId": "car_001",
+        "carName": "Mini Hatchback",
+        "unlockCost": 15000,
+        "prefabKey": "Cars/Car_001_Hatchback"
+      },
+      "modules": [
+        {
+          "moduleId": "c1_coffee",
+          "moduleName": "Corner Coffee",
+          "moduleType": "Service",
+          "unlockOrder": 1,
+          "unlockCost": 0,
+          "triggerInterstitialOnComplete": true,
+          "upgrades": [
+            {
+              "upgradeId": "coffee_counter",
+              "name": "Quầy pha chế",
+              "category": "Equipment",
+              "baseCost": 50,
+              "costMultiplier": 1.35,
+              "maxLevel": 5,
+              "baseIncomePerSec": 5,
+              "incomeMultiplier": 1.25
+            },
+            {
+              "upgradeId": "coffee_tables",
+              "name": "Bàn ghế khách",
+              "category": "Furniture",
+              "baseCost": 120,
+              "costMultiplier": 1.4,
+              "maxLevel": 5,
+              "baseIncomePerSec": 12,
+              "incomeMultiplier": 1.3
+            },
+            {
+              "upgradeId": "coffee_barista",
+              "name": "Thuê Barista",
+              "category": "Staff",
+              "baseCost": 300,
+              "costMultiplier": 1.5,
+              "maxLevel": 3,
+              "baseIncomePerSec": 25,
+              "incomeMultiplier": 1.4
+            }
+          ]
+        },
+        {
+          "moduleId": "c1_sushi",
+          "moduleName": "Sakura Sushi",
+          "moduleType": "Service",
+          "unlockOrder": 2,
+          "unlockCost": 1200,
+          "triggerInterstitialOnComplete": true,
+          "upgrades": [
+            {
+              "upgradeId": "sushi_bar",
+              "name": "Băng chuyền Sushi",
+              "category": "Equipment",
+              "baseCost": 500,
+              "costMultiplier": 1.38,
+              "maxLevel": 5,
+              "baseIncomePerSec": 45,
+              "incomeMultiplier": 1.3
+            },
+            {
+              "upgradeId": "sushi_tables",
+              "name": "Bàn ăn kiểu Nhật",
+              "category": "Furniture",
+              "baseCost": 900,
+              "costMultiplier": 1.42,
+              "maxLevel": 5,
+              "baseIncomePerSec": 80,
+              "incomeMultiplier": 1.35
+            },
+            {
+              "upgradeId": "sushi_chef",
+              "name": "Thuê Đầu bếp Sushi",
+              "category": "Staff",
+              "baseCost": 1800,
+              "costMultiplier": 1.5,
+              "maxLevel": 3,
+              "baseIncomePerSec": 150,
+              "incomeMultiplier": 1.45
+            }
+          ]
+        },
+        {
+          "moduleId": "c1_house",
+          "moduleName": "Cozy Apartment",
+          "moduleType": "Decoration",
+          "unlockOrder": 3,
+          "unlockCost": 4500,
+          "triggerInterstitialOnComplete": true,
+          "upgrades": [
+            {
+              "upgradeId": "house_bed",
+              "name": "Giường ngủ",
+              "category": "Interior",
+              "baseCost": 1500,
+              "costMultiplier": 1.0,
+              "maxLevel": 1,
+              "globalIncomeBonusPercent": 15
+            },
+            {
+              "upgradeId": "house_sofa",
+              "name": "Bộ Sofa phòng khách",
+              "category": "Interior",
+              "baseCost": 3000,
+              "costMultiplier": 1.0,
+              "maxLevel": 1,
+              "globalIncomeBonusPercent": 25
+            },
+            {
+              "upgradeId": "house_tv",
+              "name": "Smart TV & Loa",
+              "category": "Interior",
+              "baseCost": 5500,
+              "costMultiplier": 1.0,
+              "maxLevel": 1,
+              "globalIncomeBonusPercent": 35
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
