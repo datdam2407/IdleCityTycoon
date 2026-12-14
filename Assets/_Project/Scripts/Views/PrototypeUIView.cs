@@ -10,278 +10,293 @@ namespace IdleCityTycoon.Views
     public class PrototypeUIView
     {
         private readonly GameStateManager _game;
-        private readonly IAuthCloudService _authCloud;
+        private readonly CityMetaState _meta;
         private readonly Font _font;
-        private CityStageView _stageView;
-        private Text _cityTitleText, _cashText, _incomeText, _loginBtnText, _toastText;
-        private Transform _tabContainer, _contentContainer;
-        private GameObject _rewardBannerObj, _popupOverlay;
-        private Text _rewardBannerText, _popupTitle, _popupBody, _popupPrimaryBtnText, _popupSecondaryBtnText;
-        private Button _popupPrimaryBtn, _popupSecondaryBtn;
-        private string _selectedTabId;
-        private float _toastTimer;
+        private readonly PixelFXController _fx;
+        private readonly CityStageView _stageView;
+        private readonly HouseInteriorView _houseView;
+        private readonly OfficeInteriorView _officeView;
+        private readonly CozyModalsView _modals;
+
+        private GameObject _mainHudRoot, _loginOverlay, _loginBtnRow, _questClaimBadge, _toastObj;
+        private RectTransform _loadingBarFill, _globalProgFill, _questProgFill;
+        private Image _questCardBg;
+        private Text _loadingText, _cashTxt, _gemTxt, _coinTxt, _bulbTxt, _globalProgTxt;
+        private Text _questTitleTxt, _questProgTxt, _questRewTxt, _x2TimerTxt, _expandTimerTxt, _deliveryTxt, _toastTxt;
+
+        private float _toastTimer, _loadingProgress;
+        private bool _isLoginLoading = true;
 
         public PrototypeUIView(GameStateManager game, IAuthCloudService authCloud, Canvas rootCanvas)
         {
-            _game = game; _authCloud = authCloud;
+            _game = game;
+            _meta = new CityMetaState(_game);
             _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            BuildLayout(rootCanvas.transform);
+
+            _stageView = new CityStageView(_game, _meta, rootCanvas.transform, _font, OnMapZoneClicked, OpenVipFromStage);
+            BuildCozyMainHud(rootCanvas.transform);
+
+            var fxLayer = new GameObject("PixelFXOverlay", typeof(RectTransform));
+            fxLayer.transform.SetParent(rootCanvas.transform, false);
+            UIThemeFactory.Stretch(fxLayer.GetComponent<RectTransform>());
+            _fx = new PixelFXController(fxLayer.transform);
+
+            _houseView = new HouseInteriorView(_game, rootCanvas.transform, _font, _fx, ExitInteriorView);
+            _officeView = new OfficeInteriorView(_game, _meta, rootCanvas.transform, _font, _fx, ExitInteriorView);
+            _modals = new CozyModalsView(_game, _meta, _stageView, authCloud, rootCanvas.transform, _font, _fx, RefreshAll, EnterHouseInterior);
+
+            BuildCozyLoginScreen(rootCanvas.transform);
+            BuildToast(rootCanvas.transform);
+            fxLayer.transform.SetAsLastSibling();
+
             SubscribeEvents();
             RefreshAll();
         }
 
-        public void Tick(float deltaTime)
+        public void Tick(float dt)
         {
-            _stageView?.Tick(deltaTime);
-            if (_toastTimer > 0)
+            _meta.Tick(dt);
+            _stageView.Tick(dt);
+            _houseView.Tick(dt);
+            _officeView.Tick(dt);
+            _fx.Tick(dt);
+
+            if (_isLoginLoading && _loginOverlay != null && _loginOverlay.activeSelf)
             {
-                _toastTimer -= deltaTime;
-                if (_toastTimer <= 0 && _toastText != null) _toastText.transform.parent.gameObject.SetActive(false);
+                _loadingProgress = Mathf.Clamp01(_loadingProgress + dt * 0.9f);
+                _loadingBarFill.anchorMax = new Vector2(_loadingProgress, 1f);
+                if (_loadingProgress >= 1f)
+                {
+                    _isLoginLoading = false;
+                    _loadingText.text = "Kéo bản đồ 4 hướng để khám phá thành phố của bạn!";
+                    _loginBtnRow.SetActive(true);
+                }
             }
+
+            if (_x2TimerTxt != null) _x2TimerTxt.text = _meta.X2CashSeconds > 0f ? CityMetaState.FormatTimer(_meta.X2CashSeconds) : "x2 Cash";
+            if (_expandTimerTxt != null) _expandTimerTxt.text = _meta.ExpandSecondsRemaining > 0f ? CityMetaState.FormatTimer(_meta.ExpandSecondsRemaining) : "Expand";
+            if (_deliveryTxt != null) _deliveryTxt.text = "Next delivery " + CityMetaState.FormatTimer(_meta.DeliverySeconds).Substring(3);
+
+            if (_toastTimer > 0f) { _toastTimer -= dt; if (_toastTimer <= 0f && _toastObj != null) _toastObj.SetActive(false); }
         }
 
         private void SubscribeEvents()
         {
-            EventBus.OnCashChanged += UpdateHeaderCash;
-            EventBus.OnIncomeChanged += UpdateHeaderIncome;
-            EventBus.OnUpgradePurchased += (_, __, ___) => RefreshContentAndStage();
-            EventBus.OnModuleUnlocked += _ => { RefreshTabs(); RefreshContentAndStage(); };
-            EventBus.OnModuleCompleted += _ => { RefreshTabs(); RefreshContentAndStage(); };
+            EventBus.OnCashChanged += UpdateTopCurrencies;
+            EventBus.OnIncomeChanged += _ => UpdateTopCurrencies(_game.SaveData.totalCash);
+            EventBus.OnUpgradePurchased += (_, __, ___) => RefreshAll();
+            EventBus.OnModuleUnlocked += _ => RefreshAll();
+            EventBus.OnModuleCompleted += _ => RefreshAll();
             EventBus.OnStateReloaded += RefreshAll;
             EventBus.OnNotification += ShowToast;
-            EventBus.OnRewardedOfferAvailable += ShowRewardBanner;
-            EventBus.OnOutOfCash += ShowOutOfCashPopup;
+            EventBus.OnRewardedOfferAvailable += _ => { _stageView.SpawnCelebrity(); ShowToast("★ Người nổi tiếng SVIP đã tới bản đồ! Chạm để đón!"); };
+            EventBus.OnOutOfCash += (cost, rew) => _modals.ShowOutOfCash(cost, rew);
         }
+
+        private void OnMapZoneClicked(string zoneId)
+        {
+            if (zoneId != null && zoneId.Contains("house")) EnterHouseInterior();
+            else if (zoneId != null && zoneId.Contains("office")) EnterOfficeInterior();
+            else _modals.OpenZoneSheet(zoneId);
+        }
+
+        private void OpenVipFromStage() => _modals.OpenCelebrityPopup();
+
+        private void EnterHouseInterior() { _modals.CloseAll(); _officeView.Close(); _stageView.SetVisible(false); _mainHudRoot.SetActive(false); _houseView.Open(); }
+        private void EnterOfficeInterior() { _modals.CloseAll(); _houseView.Close(); _stageView.SetVisible(false); _mainHudRoot.SetActive(false); _officeView.Open(); }
+        private void ExitInteriorView() { _houseView.Close(); _officeView.Close(); _stageView.SetVisible(true); _mainHudRoot.SetActive(true); RefreshAll(); }
 
         private void RefreshAll()
         {
-            var city = _game.GetCurrentCity();
-            _cityTitleText.text = $"Thành phố {city.cityId}: {city.cityName}";
-            _loginBtnText.text = _game.SaveData.isGoogleLinked ? "Google: Đã kết nối" : "Đăng nhập Google";
-            if (string.IsNullOrEmpty(_selectedTabId) && city.modules.Count > 0) _selectedTabId = city.modules[0].moduleId;
-            UpdateHeaderCash(_game.SaveData.totalCash);
-            UpdateHeaderIncome(_game.GetTotalIncomePerSec());
-            RefreshTabs();
-            RefreshContentAndStage();
+            if (_houseView.IsOpen) _houseView.Refresh();
+            if (_officeView.IsOpen) _officeView.Refresh();
+            _stageView.RenderMap();
+            UpdateTopCurrencies(_game.SaveData.totalCash);
+            UpdateQuestHud();
         }
 
-        private void RefreshContentAndStage()
+        private void UpdateTopCurrencies(double cash)
         {
-            _stageView?.RenderTab(_selectedTabId);
-            RefreshContent();
+            if (_cashTxt != null) _cashTxt.text = BigNumberFormatter.Format(cash);
+            if (_gemTxt != null) _gemTxt.text = _meta.Data.gems.ToString();
+            if (_coinTxt != null) _coinTxt.text = _meta.Data.coins.ToString();
+            if (_bulbTxt != null) _bulbTxt.text = _meta.Data.ideas.ToString();
+            if (_houseView.IsOpen) _houseView.UpdateCash(cash);
+            if (_officeView.IsOpen) _officeView.UpdateCash(cash);
         }
 
-        private void UpdateHeaderCash(double cash) { if (_cashText != null) _cashText.text = $"Vàng: {BigNumberFormatter.Format(cash)}"; }
-        private void UpdateHeaderIncome(double income) { if (_incomeText != null) _incomeText.text = $"Thu nhập: +{BigNumberFormatter.Format(income)}/giây  (x{_game.GetGlobalBonusMultiplier():0.##})"; }
-
-        private void RefreshTabs()
+        private void UpdateQuestHud()
         {
-            ClearChildren(_tabContainer);
-            foreach (var mod in _game.GetCurrentCity().modules)
+            float cityRatio = (float)_meta.Data.completedQuests / _meta.TotalCityQuests;
+            _globalProgFill.anchorMax = new Vector2(cityRatio, 1f);
+            _globalProgTxt.text = _meta.Data.completedQuests + "/" + _meta.TotalCityQuests;
+
+            bool ready = _meta.IsQuestReady;
+            _questTitleTxt.text = _meta.GetActiveQuestDescription();
+            _questRewTxt.text = BigNumberFormatter.Format(_meta.GetActiveQuestReward());
+            float qRatio = Mathf.Clamp01((float)_meta.Data.questActionCount / Mathf.Max(1, _meta.Data.questGoalCount));
+            _questProgFill.anchorMax = new Vector2(qRatio, 1f);
+            _questProgTxt.text = ready ? "Reward" : (_meta.Data.questActionCount + "/" + _meta.Data.questGoalCount);
+            _questCardBg.color = ready ? UIThemeFactory.MintGreen : UIThemeFactory.Cream;
+            _questClaimBadge.SetActive(ready);
+        }
+
+        private void ShowToast(string msg) { if (_toastTxt == null) return; _toastTxt.text = msg; _toastObj.SetActive(true); _toastTimer = 3.2f; }
+
+        private void BuildCozyMainHud(Transform parent)
+        {
+            _mainHudRoot = new GameObject("MainHudRoot", typeof(RectTransform));
+            _mainHudRoot.transform.SetParent(parent, false);
+            UIThemeFactory.Stretch(_mainHudRoot.GetComponent<RectTransform>());
+
+            var topBar = UIThemeFactory.CreateFramedPanel(_mainHudRoot.transform, "CurrencyBar", UIThemeFactory.Cream, UIThemeFactory.CaramelBorder, 24, 3f);
+            UIThemeFactory.SetAnchor(topBar, 0.03f, 0.922f, 0.855f, 0.966f);
+            UIThemeFactory.ConfigureHorizontal(topBar, new RectOffset(14, 14, 4, 4), 10, true, true);
+            _cashTxt = CreateCurrencyItem(topBar.transform, "cash", "0");
+            _gemTxt = CreateCurrencyItem(topBar.transform, "gem", "0");
+            _coinTxt = CreateCurrencyItem(topBar.transform, "coin", "0");
+            _bulbTxt = CreateCurrencyItem(topBar.transform, "bulb", "0");
+
+            var gearBtn = UIThemeFactory.CreateStyledButton(_mainHudRoot.transform, "⚙", UIThemeFactory.CreamWarm, _font, 36, () => _modals.OpenSettings(), 20, UIThemeFactory.BrownDark);
+            UIThemeFactory.SetAnchor(gearBtn.gameObject, 0.87f, 0.920f, 0.972f, 0.968f);
+
+            var progBg = UIThemeFactory.CreateCard(_mainHudRoot.transform, "GlobalProg", UIThemeFactory.BrownDark, 12, false, false);
+            UIThemeFactory.SetAnchor(progBg, 0.03f, 0.896f, 0.855f, 0.916f);
+            var progFill = UIThemeFactory.CreateCard(progBg.transform, "Fill", UIThemeFactory.Gold, 10, false, false);
+            _globalProgFill = progFill.GetComponent<RectTransform>();
+            _globalProgFill.anchorMin = Vector2.zero; _globalProgFill.anchorMax = new Vector2(0f, 1f); _globalProgFill.offsetMin = Vector2.zero; _globalProgFill.offsetMax = Vector2.zero;
+            _globalProgTxt = UIThemeFactory.CreateText(progBg.transform, "0/40", _font, 20, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            UIThemeFactory.Stretch(_globalProgTxt.rectTransform);
+
+            var questCard = UIThemeFactory.CreateFramedPanel(_mainHudRoot.transform, "QuestCard", UIThemeFactory.Cream, UIThemeFactory.CaramelBorder, 18, 3f);
+            UIThemeFactory.SetAnchor(questCard, 0.30f, 0.808f, 0.70f, 0.888f);
+            _questCardBg = questCard.transform.Find("InnerBg").GetComponent<Image>();
+            questCard.AddComponent<Button>().onClick.AddListener(() =>
             {
-                var state = _game.SaveData.GetOrCreateModule(mod.moduleId);
-                string tag = state.isCompleted ? " [Xong]" : (state.isUnlocked ? "" : " [Khóa]");
-                Color bg = _selectedTabId == mod.moduleId ? new Color(0.18f, 0.55f, 0.85f) : new Color(0.22f, 0.25f, 0.30f);
-                string id = mod.moduleId;
-                CreateButton(_tabContainer, mod.moduleName + tag, bg, 22, () => { _selectedTabId = id; RefreshTabs(); RefreshContentAndStage(); });
-            }
-            Color carBg = _selectedTabId == "SHOWROOM" ? new Color(0.85f, 0.45f, 0.15f) : new Color(0.32f, 0.25f, 0.22f);
-            CreateButton(_tabContainer, "Showroom Xe", carBg, 22, () => { _selectedTabId = "SHOWROOM"; RefreshTabs(); RefreshContentAndStage(); });
+                if (_meta.ClaimActiveQuest()) { _fx.SpawnBurst(new Vector2(0f, 620f), UIThemeFactory.Gold, UIThemeFactory.MintGreen, 24); RefreshAll(); }
+                else { _stageView.FocusOnCenter(); ShowToast("Hãy hoàn thành: " + _meta.GetActiveQuestDescription()); }
+            });
+            UIThemeFactory.ConfigureVertical(questCard, new RectOffset(10, 10, 8, 8), 6, false);
+
+            var qTop = new GameObject("QTop", typeof(RectTransform)); qTop.transform.SetParent(questCard.transform, false);
+            UIThemeFactory.AddLayout(qTop, flexH: 1); UIThemeFactory.ConfigureHorizontal(qTop, new RectOffset(0, 0, 0, 0), 8, false, true);
+            var qRewBox = UIThemeFactory.CreateCard(qTop.transform, "QRew", UIThemeFactory.MintDark, 10, false, false);
+            UIThemeFactory.AddLayout(qRewBox, minW: 86);
+            _questRewTxt = UIThemeFactory.CreateText(qRewBox.transform, "1K", _font, 20, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            UIThemeFactory.Stretch(_questRewTxt.rectTransform);
+            _questTitleTxt = UIThemeFactory.CreateText(qTop.transform, "Nâng cấp Quầy", _font, 20, FontStyle.Bold, UIThemeFactory.BrownDark);
+            UIThemeFactory.AddLayout(_questTitleTxt.gameObject, flexW: 1);
+
+            var qBarBg = UIThemeFactory.CreateCard(questCard.transform, "QBar", UIThemeFactory.BrownDark, 8, false, false);
+            UIThemeFactory.AddLayout(qBarBg, minH: 26, flexH: 0);
+            var qBarFill = UIThemeFactory.CreateCard(qBarBg.transform, "Fill", UIThemeFactory.MintDark, 8, false, false);
+            _questProgFill = qBarFill.GetComponent<RectTransform>();
+            _questProgFill.anchorMin = Vector2.zero; _questProgFill.anchorMax = new Vector2(0f, 1f); _questProgFill.offsetMin = Vector2.zero; _questProgFill.offsetMax = Vector2.zero;
+            _questProgTxt = UIThemeFactory.CreateText(qBarBg.transform, "0/2", _font, 19, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            UIThemeFactory.Stretch(_questProgTxt.rectTransform);
+
+            _questClaimBadge = UIThemeFactory.CreateCard(_mainHudRoot.transform, "ClaimHint", UIThemeFactory.MintDark, 12, false, true);
+            UIThemeFactory.SetAnchor(_questClaimBadge, 0.34f, 0.774f, 0.66f, 0.804f);
+            UIThemeFactory.Stretch(UIThemeFactory.CreateText(_questClaimBadge.transform, "⬆ Claim rewards!", _font, 21, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter).rectTransform);
+            _questClaimBadge.SetActive(false);
+
+            var deliv = UIThemeFactory.CreateFramedPanel(_mainHudRoot.transform, "DelivPill", UIThemeFactory.CreamWarm, UIThemeFactory.CaramelBorder, 16, 2f);
+            UIThemeFactory.SetAnchor(deliv, 0.03f, 0.848f, 0.28f, 0.888f);
+            _deliveryTxt = UIThemeFactory.CreateText(deliv.transform, "Next delivery 01:30", _font, 17, FontStyle.Bold, UIThemeFactory.BrownDark, TextAnchor.MiddleCenter);
+            UIThemeFactory.Stretch(_deliveryTxt.rectTransform);
+
+            var passBtn = UIThemeFactory.CreateStyledButton(_mainHudRoot.transform, "CITY\nPASS ★", UIThemeFactory.Cream, _font, 20, () => _modals.OpenWorldMap(), 18, UIThemeFactory.BrownDark);
+            UIThemeFactory.SetAnchor(passBtn.gameObject, 0.74f, 0.838f, 0.97f, 0.888f);
+
+            var rightCol = new GameObject("RightCol", typeof(RectTransform)); rightCol.transform.SetParent(_mainHudRoot.transform, false);
+            UIThemeFactory.SetAnchor(rightCol, 0.855f, 0.655f, 0.972f, 0.828f);
+            UIThemeFactory.ConfigureVertical(rightCol, new RectOffset(0, 0, 0, 0), 10, true);
+            UIThemeFactory.CreateStyledButton(rightCol.transform, "Map", UIThemeFactory.SkyBlue, _font, 20, () => _modals.OpenWorldMap(), 18);
+            UIThemeFactory.CreateStyledButton(rightCol.transform, "Stats", UIThemeFactory.RibbonPink, _font, 20, () => _modals.OpenStatistics(), 18);
+            UIThemeFactory.CreateStyledButton(rightCol.transform, "Daily", UIThemeFactory.Coral, _font, 20, () => _modals.OpenDailyLogin(), 18);
+
+            var sponsorBtn = UIThemeFactory.CreateStyledButton(_mainHudRoot.transform, "💵\n+10K", UIThemeFactory.RibbonPink, _font, 22, () => _modals.OpenSponsorPopup(), 22);
+            UIThemeFactory.SetAnchor(sponsorBtn.gameObject, 0.825f, 0.515f, 0.972f, 0.598f);
+
+            var x2Btn = UIThemeFactory.CreateStyledButton(_mainHudRoot.transform, "x2 Cash", UIThemeFactory.RibbonPink, _font, 20, () => _modals.OpenX2Cash(), 18);
+            UIThemeFactory.SetAnchor(x2Btn.gameObject, 0.03f, 0.118f, 0.195f, 0.198f);
+            _x2TimerTxt = x2Btn.GetComponentInChildren<Text>();
+
+            var blRow = new GameObject("BottomLeft", typeof(RectTransform)); blRow.transform.SetParent(_mainHudRoot.transform, false);
+            UIThemeFactory.SetAnchor(blRow, 0.03f, 0.025f, 0.35f, 0.105f);
+            UIThemeFactory.ConfigureHorizontal(blRow, new RectOffset(0, 0, 0, 0), 8, true, true);
+            UIThemeFactory.CreateStyledButton(blRow.transform, "Skills\nx3", UIThemeFactory.Gold, _font, 19, () => _modals.OpenSpeedBoost(), 18, UIThemeFactory.BrownDark);
+            UIThemeFactory.CreateStyledButton(blRow.transform, "Research", UIThemeFactory.MintGreen, _font, 18, () => _modals.OpenResearch(0), 18);
+
+            var midDock = new GameObject("MidDock", typeof(RectTransform)); midDock.transform.SetParent(_mainHudRoot.transform, false);
+            UIThemeFactory.SetAnchor(midDock, 0.365f, 0.028f, 0.635f, 0.096f);
+            UIThemeFactory.ConfigureHorizontal(midDock, new RectOffset(0, 0, 0, 0), 6, true, true);
+            UIThemeFactory.CreateStyledButton(midDock.transform, "House", UIThemeFactory.RibbonPinkDark, _font, 18, EnterHouseInterior, 16);
+            UIThemeFactory.CreateStyledButton(midDock.transform, "Office", UIThemeFactory.SkyBlue, _font, 18, EnterOfficeInterior, 16);
+
+            var expBtn = UIThemeFactory.CreateStyledButton(_mainHudRoot.transform, "Expand", UIThemeFactory.MintGreen, _font, 20, () => _modals.OpenExpand(), 18);
+            UIThemeFactory.SetAnchor(expBtn.gameObject, 0.805f, 0.118f, 0.97f, 0.198f);
+            _expandTimerTxt = expBtn.GetComponentInChildren<Text>();
+
+            var brRow = new GameObject("BottomRight", typeof(RectTransform)); brRow.transform.SetParent(_mainHudRoot.transform, false);
+            UIThemeFactory.SetAnchor(brRow, 0.65f, 0.025f, 0.97f, 0.105f);
+            UIThemeFactory.ConfigureHorizontal(brRow, new RectOffset(0, 0, 0, 0), 8, true, true);
+            UIThemeFactory.CreateStyledButton(brRow.transform, "Staff", new Color(0.62f, 0.56f, 0.86f), _font, 19, () => _modals.OpenStaff(0), 18);
+            UIThemeFactory.CreateStyledButton(brRow.transform, "Shop", UIThemeFactory.Gold, _font, 20, () => _modals.OpenShop(1), 18, UIThemeFactory.BrownDark);
         }
 
-        private void RefreshContent()
+        private Text CreateCurrencyItem(Transform parent, string iconKey, string initial)
         {
-            ClearChildren(_contentContainer);
-            var city = _game.GetCurrentCity();
-            if (_selectedTabId == "SHOWROOM")
-            {
-                bool ready = _game.AreAllModulesCompleted();
-                string status = ready ? "Tất cả công trình đã hoàn thiện! Mua xe để chạy sang thành phố mới." : "Nâng cấp tối đa Coffee, Sushi và Nhà ở trước khi mua xe.";
-                CreateCard($"Xe chuyển màn: {city.transitionCar.carName}", status, $"Mua xe ({BigNumberFormatter.Format(city.transitionCar.unlockCost)})", ready ? new Color(0.9f, 0.5f, 0.1f) : new Color(0.4f, 0.4f, 0.4f), () => _game.TryBuyTransitionCar());
-                return;
-            }
-
-            ModuleConfig mod = null;
-            foreach (var m in city.modules) if (m.moduleId == _selectedTabId) { mod = m; break; }
-            if (mod == null) return;
-            var state = _game.SaveData.GetOrCreateModule(mod.moduleId);
-
-            if (!state.isUnlocked)
-            {
-                CreateCard($"Mở khóa {mod.moduleName}", $"Loại: {mod.moduleType} | Cần {BigNumberFormatter.Format(mod.unlockCost)} vàng.", $"Mở ({BigNumberFormatter.Format(mod.unlockCost)})", new Color(0.2f, 0.65f, 0.35f), () => _game.TryUnlockModule(mod.moduleId));
-                return;
-            }
-
-            foreach (var upg in mod.upgrades)
-            {
-                int lvl = _game.SaveData.GetUpgradeLevel(mod.moduleId, upg.upgradeId);
-                bool isMax = lvl >= upg.maxLevel;
-                double cost = EconomyFormula.GetUpgradeCost(upg, lvl);
-                string detail = mod.moduleType == "Decoration" ? $"Cấp {lvl}/{upg.maxLevel} | +{upg.globalIncomeBonusPercent}% tổng thu nhập" : $"Cấp {lvl}/{upg.maxLevel} | Hiện tại: +{BigNumberFormatter.Format(EconomyFormula.GetUpgradeIncomePerSec(upg, lvl))}/s";
-                string id = upg.upgradeId;
-                CreateCard(upg.name, detail, isMax ? "TỐI ĐA" : $"Nâng ({BigNumberFormatter.Format(cost)})", isMax ? new Color(0.4f, 0.4f, 0.4f) : new Color(0.18f, 0.65f, 0.35f), () => { if (!isMax) _game.TryBuyUpgrade(mod.moduleId, id); });
-            }
-        }
-
-        private void OnLoginButtonClicked()
-        {
-            if (_game.SaveData.isGoogleLinked) { ShowToast("Tài khoản đã đồng bộ với Google!"); return; }
-            _authCloud.LoginWithGoogle(_game.SaveData,
-                synced => { _game.ApplyExternalSaveData(synced); ShowToast("Đăng nhập Google thành công & đã lưu Cloud!"); },
-                (localData, cloudData) => ShowPopup("Phát hiện dữ liệu Cloud",
-                    $"Trên máy: TP {localData.currentCityId} - {BigNumberFormatter.Format(localData.totalCash)} vàng\nTrên Cloud: TP {cloudData.currentCityId} - {BigNumberFormatter.Format(cloudData.totalCash)} vàng\n\nChọn bản lưu muốn giữ?",
-                    "Dùng bản Máy", () => _authCloud.ResolveConflict(localData, d => { _game.ApplyExternalSaveData(d); ShowToast("Đã giữ bản trên máy!"); }),
-                    "Dùng bản Cloud", () => _authCloud.ResolveConflict(cloudData, d => { _game.ApplyExternalSaveData(d); ShowToast("Đã tải dữ liệu từ Cloud!"); })));
-        }
-
-        private void ShowRewardBanner(double amount) { _rewardBannerText.text = $"Nhà đầu tư ghé thăm! Xem QC nhận +{BigNumberFormatter.Format(amount)} vàng"; _rewardBannerObj.SetActive(true); }
-        private void ShowOutOfCashPopup(double targetCost, double reward) => ShowPopup("Không đủ vàng!", $"Bạn cần {BigNumberFormatter.Format(targetCost)} vàng.\nXem quảng cáo nhận ngay +{BigNumberFormatter.Format(reward)} vàng?", $"Xem QC (+{BigNumberFormatter.Format(reward)})", () => _game.WatchRewardedAdForCash("Hết tiền", targetCost), "Để sau", null);
-        private void ShowToast(string msg) { _toastText.text = msg; _toastText.transform.parent.gameObject.SetActive(true); _toastTimer = 3.5f; }
-
-        private void ShowPopup(string title, string body, string primaryLabel, Action onPrimary, string secondaryLabel, Action onSecondary)
-        {
-            _popupTitle.text = title; _popupBody.text = body;
-            _popupPrimaryBtnText.text = primaryLabel; _popupSecondaryBtnText.text = secondaryLabel;
-            _popupPrimaryBtn.onClick.RemoveAllListeners(); _popupPrimaryBtn.onClick.AddListener(() => { _popupOverlay.SetActive(false); onPrimary?.Invoke(); });
-            _popupSecondaryBtn.onClick.RemoveAllListeners(); _popupSecondaryBtn.onClick.AddListener(() => { _popupOverlay.SetActive(false); onSecondary?.Invoke(); });
-            _popupOverlay.SetActive(true);
-        }
-
-        private void BuildLayout(Transform parent)
-        {
-            var root = CreatePanel(parent, "PrototypeRoot", new Color(0.10f, 0.12f, 0.16f));
-            StretchFull(root.GetComponent<RectTransform>());
-            ConfigureVertical(root, new RectOffset(24, 24, 46, 28), 16, false);
-
-            var header = CreatePanel(root.transform, "Header", new Color(0.16f, 0.19f, 0.25f));
-            AddLayoutElement(header, minHeight: 225, flexibleHeight: 0);
-            ConfigureVertical(header, new RectOffset(20, 20, 14, 14), 8, false);
-            _cityTitleText = CreateText(header.transform, "Thành phố 1", 32, FontStyle.Bold, Color.white);
-            _cashText = CreateText(header.transform, "Vàng: 0", 40, FontStyle.Bold, new Color(1f, 0.85f, 0.25f));
-            _incomeText = CreateText(header.transform, "Thu nhập: +0/s", 24, FontStyle.Normal, new Color(0.6f, 0.95f, 0.65f));
-
-            var topBtnRow = new GameObject("TopButtons", typeof(RectTransform));
-            topBtnRow.transform.SetParent(header.transform, false);
-            ConfigureHorizontal(topBtnRow, new RectOffset(0, 0, 0, 0), 12, true, true);
-            AddLayoutElement(topBtnRow, minHeight: 58, flexibleHeight: 0);
-            _loginBtnText = CreateButton(topBtnRow.transform, "Đăng nhập Google", new Color(0.25f, 0.45f, 0.85f), 22, OnLoginButtonClicked).GetComponentInChildren<Text>();
-            CreateButton(topBtnRow.transform, "Test QC (+Vàng)", new Color(0.65f, 0.35f, 0.75f), 22, () => _game.WatchRewardedAdForCash("Test Rewarded"));
-
-            _stageView = new CityStageView(_game, root.transform, _font);
-
-            var tabBar = CreatePanel(root.transform, "TabBar", Color.clear);
-            AddLayoutElement(tabBar, minHeight: 84, flexibleHeight: 0);
-            ConfigureHorizontal(tabBar, new RectOffset(0, 0, 0, 0), 10, true, true);
-            _tabContainer = tabBar.transform;
-
-            var contentPanel = CreatePanel(root.transform, "ContentPanel", new Color(0.14f, 0.16f, 0.21f));
-            AddLayoutElement(contentPanel, flexibleHeight: 1);
-            ConfigureVertical(contentPanel, new RectOffset(18, 18, 18, 18), 16, false);
-            _contentContainer = contentPanel.transform;
-
-            _rewardBannerObj = CreatePanel(parent, "RewardBanner", new Color(0.88f, 0.52f, 0.08f));
-            var rRt = _rewardBannerObj.GetComponent<RectTransform>();
-            rRt.anchorMin = new Vector2(0.06f, 0.78f); rRt.anchorMax = new Vector2(0.94f, 0.83f);
-            rRt.offsetMin = Vector2.zero; rRt.offsetMax = Vector2.zero;
-            _rewardBannerObj.AddComponent<Button>().onClick.AddListener(() => { _rewardBannerObj.SetActive(false); _game.WatchRewardedAdForCash("Đề xuất 5 phút"); });
-            _rewardBannerText = CreateText(_rewardBannerObj.transform, "", 24, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
-            StretchFull(_rewardBannerText.GetComponent<RectTransform>());
-            _rewardBannerObj.SetActive(false);
-
-            var toastPanel = CreatePanel(parent, "ToastPanel", new Color(0f, 0f, 0f, 0.88f));
-            var toastRt = toastPanel.GetComponent<RectTransform>();
-            toastRt.anchorMin = new Vector2(0.05f, 0.03f); toastRt.anchorMax = new Vector2(0.95f, 0.09f);
-            toastRt.offsetMin = Vector2.zero; toastRt.offsetMax = Vector2.zero;
-            _toastText = CreateText(toastPanel.transform, "", 25, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
-            StretchFull(_toastText.GetComponent<RectTransform>());
-            toastPanel.SetActive(false);
-
-            _popupOverlay = CreatePanel(parent, "PopupOverlay", new Color(0f, 0f, 0f, 0.78f));
-            StretchFull(_popupOverlay.GetComponent<RectTransform>());
-            var box = CreatePanel(_popupOverlay.transform, "PopupBox", new Color(0.18f, 0.21f, 0.28f));
-            var rt = box.GetComponent<RectTransform>();
-            rt.anchorMin = new Vector2(0.08f, 0.30f); rt.anchorMax = new Vector2(0.92f, 0.70f);
-            rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
-            ConfigureVertical(box, new RectOffset(32, 32, 32, 32), 24, false);
-            _popupTitle = CreateText(box.transform, "Thông báo", 36, FontStyle.Bold, new Color(1f, 0.85f, 0.3f), TextAnchor.MiddleCenter);
-            _popupBody = CreateText(box.transform, "", 28, FontStyle.Normal, Color.white, TextAnchor.MiddleCenter);
-            AddLayoutElement(_popupBody.gameObject, flexibleHeight: 1);
-            var btnRow = new GameObject("PopupButtons", typeof(RectTransform));
-            btnRow.transform.SetParent(box.transform, false);
-            ConfigureHorizontal(btnRow, new RectOffset(0, 0, 0, 0), 18, true, true);
-            AddLayoutElement(btnRow, minHeight: 85, flexibleHeight: 0);
-            _popupSecondaryBtn = CreateButton(btnRow.transform, "Đóng", new Color(0.4f, 0.42f, 0.48f), 26, null);
-            _popupSecondaryBtnText = _popupSecondaryBtn.GetComponentInChildren<Text>();
-            _popupPrimaryBtn = CreateButton(btnRow.transform, "Đồng ý", new Color(0.18f, 0.65f, 0.35f), 26, null);
-            _popupPrimaryBtnText = _popupPrimaryBtn.GetComponentInChildren<Text>();
-            _popupOverlay.SetActive(false);
-        }
-
-        private void CreateCard(string title, string subtitle, string btnLabel, Color btnColor, Action onClick)
-        {
-            var card = CreatePanel(_contentContainer, "Card", new Color(0.20f, 0.23f, 0.30f));
-            AddLayoutElement(card, minHeight: 150, flexibleHeight: 0);
-            ConfigureHorizontal(card, new RectOffset(20, 20, 16, 16), 14, false, true).childAlignment = TextAnchor.MiddleLeft;
-            var infoCol = new GameObject("Info", typeof(RectTransform));
-            infoCol.transform.SetParent(card.transform, false);
-            AddLayoutElement(infoCol, flexibleWidth: 1);
-            ConfigureVertical(infoCol, new RectOffset(0, 0, 0, 0), 6, false);
-            CreateText(infoCol.transform, title, 32, FontStyle.Bold, Color.white);
-            CreateText(infoCol.transform, subtitle, 24, FontStyle.Normal, new Color(0.82f, 0.85f, 0.90f));
-            AddLayoutElement(CreateButton(card.transform, btnLabel, btnColor, 24, onClick).gameObject, minWidth: 250, minHeight: 88);
-        }
-
-        private GameObject CreatePanel(Transform parent, string name, Color color)
-        {
-            var go = new GameObject(name, typeof(RectTransform), typeof(Image));
-            go.transform.SetParent(parent, false);
-            go.GetComponent<Image>().color = color;
-            return go;
-        }
-
-        private Text CreateText(Transform parent, string content, int size, FontStyle style, Color color, TextAnchor align = TextAnchor.MiddleLeft)
-        {
-            var go = new GameObject("Text", typeof(RectTransform), typeof(Text));
-            go.transform.SetParent(parent, false);
-            var t = go.GetComponent<Text>();
-            t.font = _font; t.text = content; t.fontSize = size; t.fontStyle = style; t.color = color; t.alignment = align;
-            t.horizontalOverflow = HorizontalWrapMode.Wrap; t.verticalOverflow = VerticalWrapMode.Overflow;
+            var row = new GameObject("Cur_" + iconKey, typeof(RectTransform)); row.transform.SetParent(parent, false);
+            UIThemeFactory.ConfigureHorizontal(row, new RectOffset(2, 2, 2, 2), 6, false, true);
+            var ico = new GameObject("Ico", typeof(RectTransform), typeof(Image)); ico.transform.SetParent(row.transform, false);
+            ico.GetComponent<Image>().sprite = UIThemeFactory.GetIconSprite(iconKey); ico.GetComponent<Image>().preserveAspect = true;
+            UIThemeFactory.AddLayout(ico, minW: 36, minH: 36);
+            var t = UIThemeFactory.CreateText(row.transform, initial, _font, 23, FontStyle.Bold, UIThemeFactory.BrownDark, TextAnchor.MiddleLeft);
+            UIThemeFactory.AddLayout(t.gameObject, flexW: 1);
             return t;
         }
 
-        private Button CreateButton(Transform parent, string label, Color bgColor, int fontSize, Action onClick)
+        private void BuildCozyLoginScreen(Transform parent)
         {
-            var go = CreatePanel(parent, "Btn_" + label, bgColor);
-            var btn = go.AddComponent<Button>();
-            if (onClick != null) btn.onClick.AddListener(() => onClick());
-            StretchFull(CreateText(go.transform, label, fontSize, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter).GetComponent<RectTransform>());
-            return btn;
+            _loginOverlay = UIThemeFactory.CreateCard(parent, "CitySimulatorLogin", new Color(0.97f, 0.86f, 0.72f), 0, false, false);
+            UIThemeFactory.Stretch(_loginOverlay.GetComponent<RectTransform>());
+            var frame = UIThemeFactory.CreateFramedPanel(_loginOverlay.transform, "CozyFrame", UIThemeFactory.Cream, UIThemeFactory.CaramelBorder, 28, 6f);
+            UIThemeFactory.SetAnchor(frame, 0.05f, 0.04f, 0.95f, 0.96f);
+
+            var badge = UIThemeFactory.CreateFramedPanel(frame.transform, "LogoBadge", UIThemeFactory.RibbonPink, UIThemeFactory.Gold, 28, 6f);
+            UIThemeFactory.SetAnchor(badge, 0.08f, 0.56f, 0.92f, 0.76f);
+            UIThemeFactory.ConfigureVertical(badge, new RectOffset(20, 20, 24, 24), 8, false);
+            UIThemeFactory.CreateText(badge.transform, "CITY", _font, 74, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            UIThemeFactory.CreateText(badge.transform, "SIMULATOR", _font, 44, FontStyle.Bold, UIThemeFactory.Cream, TextAnchor.MiddleCenter);
+            UIThemeFactory.CreateText(badge.transform, "★ ★ ★ ★ ★", _font, 36, FontStyle.Bold, UIThemeFactory.Gold, TextAnchor.MiddleCenter);
+
+            var bottom = new GameObject("Bottom", typeof(RectTransform)); bottom.transform.SetParent(frame.transform, false);
+            UIThemeFactory.SetAnchor(bottom, 0.08f, 0.09f, 0.92f, 0.36f);
+            UIThemeFactory.ConfigureVertical(bottom, new RectOffset(10, 10, 10, 10), 20, false);
+            _loadingText = UIThemeFactory.CreateText(bottom.transform, "Đang dựng thị trấn của bạn...", _font, 26, FontStyle.Bold, UIThemeFactory.BrownDark, TextAnchor.MiddleCenter);
+
+            var barBg = UIThemeFactory.CreateCard(bottom.transform, "BarBg", UIThemeFactory.BrownDark, 14, false, false);
+            UIThemeFactory.AddLayout(barBg, minH: 36, flexH: 0);
+            var fill = UIThemeFactory.CreateCard(barBg.transform, "Fill", UIThemeFactory.MintGreen, 12, false, false);
+            _loadingBarFill = fill.GetComponent<RectTransform>();
+            _loadingBarFill.anchorMin = Vector2.zero; _loadingBarFill.anchorMax = new Vector2(0.05f, 1f); _loadingBarFill.offsetMin = Vector2.zero; _loadingBarFill.offsetMax = Vector2.zero;
+
+            _loginBtnRow = new GameObject("LoginBtns", typeof(RectTransform)); _loginBtnRow.transform.SetParent(bottom.transform, false);
+            UIThemeFactory.ConfigureHorizontal(_loginBtnRow, new RectOffset(0, 0, 0, 0), 16, true, true);
+            UIThemeFactory.AddLayout(_loginBtnRow, minH: 94, flexH: 0);
+            UIThemeFactory.CreateStyledButton(_loginBtnRow.transform, "CHƠI NGAY", UIThemeFactory.MintGreen, _font, 28, () => _loginOverlay.SetActive(false), 22);
+            UIThemeFactory.CreateStyledButton(_loginBtnRow.transform, "ĐĂNG NHẬP GOOGLE", UIThemeFactory.SkyBlue, _font, 23, () => _modals.TriggerGoogleLogin(() => _loginOverlay.SetActive(false)), 22);
+            _loginBtnRow.SetActive(false);
         }
 
-        private static VerticalLayoutGroup ConfigureVertical(GameObject go, RectOffset pad, float spacing, bool expandH)
+        private void BuildToast(Transform parent)
         {
-            var l = go.AddComponent<VerticalLayoutGroup>();
-            l.padding = pad; l.spacing = spacing; l.childControlWidth = true; l.childControlHeight = true; l.childForceExpandWidth = true; l.childForceExpandHeight = expandH;
-            return l;
+            _toastObj = UIThemeFactory.CreateFramedPanel(parent, "ToastPanel", UIThemeFactory.BrownDark, UIThemeFactory.Gold, 18, 3f);
+            UIThemeFactory.SetAnchor(_toastObj, 0.06f, 0.72f, 0.94f, 0.772f);
+            _toastTxt = UIThemeFactory.CreateText(_toastObj.transform, "", _font, 22, FontStyle.Bold, UIThemeFactory.Cream, TextAnchor.MiddleCenter);
+            UIThemeFactory.Stretch(_toastTxt.rectTransform, 8f);
+            _toastObj.SetActive(false);
         }
-
-        private static HorizontalLayoutGroup ConfigureHorizontal(GameObject go, RectOffset pad, float spacing, bool expandW, bool expandH)
-        {
-            var l = go.AddComponent<HorizontalLayoutGroup>();
-            l.padding = pad; l.spacing = spacing; l.childControlWidth = true; l.childControlHeight = true; l.childForceExpandWidth = expandW; l.childForceExpandHeight = expandH;
-            return l;
-        }
-
-        private static void AddLayoutElement(GameObject go, float minWidth = -1, float minHeight = -1, float flexibleWidth = -1, float flexibleHeight = -1)
-        {
-            var le = go.AddComponent<LayoutElement>();
-            if (minWidth >= 0) { le.minWidth = minWidth; le.preferredWidth = minWidth; }
-            if (minHeight >= 0) { le.minHeight = minHeight; le.preferredHeight = minHeight; }
-            if (flexibleWidth >= 0) le.flexibleWidth = flexibleWidth;
-            if (flexibleHeight >= 0) le.flexibleHeight = flexibleHeight;
-        }
-
-        private static void StretchFull(RectTransform rt) { rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one; rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero; }
-        private static void ClearChildren(Transform t) { for (int i = t.childCount - 1; i >= 0; i--) UnityEngine.Object.Destroy(t.GetChild(i).gameObject); }
     }
 }
